@@ -256,6 +256,13 @@ h1 {
   font-weight: 800;
 }
 
+.time-stop-control:not(:disabled) {
+  border-color: #7dd3fc;
+  color: #e0f2fe;
+  background: linear-gradient(145deg, #0369a1, #172554);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.3);
+}
+
 .secondary-button {
   background: rgba(30, 41, 59, 0.9);
 }
@@ -687,6 +694,11 @@ kbd {
   body.game-active .control-button {
     padding: 6px 9px;
     font-size: 0.72rem;
+  }
+
+  body.game-active .time-stop-control {
+    max-width: 112px;
+    white-space: normal;
   }
 
   body.game-active .mobile-controls {

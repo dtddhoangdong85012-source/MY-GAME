@@ -3,6 +3,7 @@ const ctx = canvas.getContext("2d");
 const restartButton = document.getElementById("restart");
 const pauseButton = document.getElementById("pause");
 const inventoryButton = document.getElementById("inventory");
+const timeStopButton = document.getElementById("time-stop");
 const changeCharacterButton = document.getElementById("change-character");
 const skillPanel = document.getElementById("skill-panel");
 const characterMenu = document.getElementById("character-menu");
@@ -120,6 +121,7 @@ const inventory = [];
 
 const keys = new Set();
 const enemies = [];
+const lootDrops = [];
 const projectiles = [];
 const effects = [];
 const particles = [];
@@ -133,6 +135,10 @@ let lastFrame = 0;
 let survivalTime = 0;
 let spawnTimer = 0;
 let bossSpawnTimer = 45;
+let timeStopCharges = 0;
+let timeStopTime = 0;
+let lootNotice = "";
+let lootNoticeTime = 0;
 let domain = null;
 let ward = null;
 let hitFlash = 0;
@@ -153,6 +159,14 @@ const statUpgrades = [
   { id: "cooldown", name: "Hồi chiêu", description: "Thời gian hồi kỹ năng giảm 10%.", color: "#c084fc" },
   { id: "vitality", name: "Sinh lực", description: "Máu tối đa +18 và hồi 18 máu.", color: "#4ade80" },
   { id: "agility", name: "Nhanh nhẹn", description: "Tốc độ di chuyển tăng 8%.", color: "#facc15" },
+];
+const bossLoot = [
+  { type: "gear", id: "might", name: "Ấn Sức Mạnh", icon: "⚔", color: "#fb7185" },
+  { type: "gear", id: "range", name: "Thấu Kính Tầm Xa", icon: "◎", color: "#67e8f9" },
+  { type: "gear", id: "cooldown", name: "Đồng Hồ Hồi Chiêu", icon: "◷", color: "#c084fc" },
+  { type: "gear", id: "vitality", name: "Tim Cỏ Bất Diệt", icon: "♥", color: "#4ade80" },
+  { type: "gear", id: "agility", name: "Ủng Gió", icon: "➤", color: "#facc15" },
+  { type: "skill", id: "time-stop", name: "Ngưng Đọng Thời Gian", icon: "❄", color: "#7dd3fc" },
 ];
 
 const awakenedSkillNames = {
@@ -217,7 +231,7 @@ function resizeGameCanvas() {
       if (Number.isFinite(entity.endX)) entity.endX = arena.left + (entity.endX - 12) * scaleX;
       if (Number.isFinite(entity.endY)) entity.endY = arena.top + (entity.endY - 12) * scaleY;
     };
-    [player, ...enemies, ...projectiles, ...effects, ...particles].forEach(scaleEntity);
+    [player, ...enemies, ...lootDrops, ...projectiles, ...effects, ...particles].forEach(scaleEntity);
     if (domain) scaleEntity(domain);
     mouse.x = arena.left + (mouse.x - 12) * scaleX;
     mouse.y = arena.top + (mouse.y - 12) * scaleY;
@@ -272,16 +286,21 @@ function aimAtNearestEnemy() {
   mouse.aiming = false;
 }
 
-function makeEnemy(isBoss = false) {
+function makeEnemy(isBoss = false, nearPlayer = false) {
   const size = isBoss ? 48 : 22 + Math.random() * 8;
   const side = Math.floor(Math.random() * 4);
-  const { bottom } = getPlayBounds();
+  const { top, bottom } = getPlayBounds();
   const visibleHeight = Math.max(1, bottom - top);
-  const horizontalOffset = canvas.width * (0.55 + Math.random() * 0.3);
-  const verticalOffset = visibleHeight * (0.55 + Math.random() * 0.3);
+  const horizontalOffset = 28 + Math.random() * 86;
+  const verticalOffset = 28 + Math.random() * 86;
   let x;
   let y;
-  if (side === 0) {
+  if (nearPlayer) {
+    const angle = Math.random() * Math.PI * 2;
+    const distance = 130 + Math.random() * 150;
+    x = player.x + player.size / 2 + Math.cos(angle) * distance - size / 2;
+    y = player.y + player.size / 2 + Math.sin(angle) * distance - size / 2;
+  } else if (side === 0) {
     x = camera.x - horizontalOffset - size;
     y = camera.y + Math.random() * visibleHeight;
   } else if (side === 1) {
@@ -387,6 +406,12 @@ function refreshControls() {
   const inventoryLabel = `Kho (${inventory.length})`;
   if (inventoryButton.textContent !== inventoryLabel) inventoryButton.textContent = inventoryLabel;
   inventoryButton.disabled = levelChoicesRemaining > 0;
+  timeStopButton.hidden = timeStopCharges === 0 && timeStopTime <= 0;
+  const timeStopLabel = timeStopTime > 0
+    ? `Đóng băng ${timeStopTime.toFixed(1)}s`
+    : `Ngưng thời gian (${timeStopCharges})`;
+  if (timeStopButton.textContent !== timeStopLabel) timeStopButton.textContent = timeStopLabel;
+  timeStopButton.disabled = timeStopCharges === 0 || timeStopTime > 0 || gameOver || paused || inventoryOpen || levelChoicesRemaining > 0;
   pauseButton.textContent = paused ? "Tiếp tục trận" : "Tạm dừng";
   pauseButton.disabled = levelChoicesRemaining > 0;
   updateMobileControls();
@@ -645,6 +670,15 @@ function hurtEnemy(enemy, damage) {
     player.kills += 1;
     gainXp(enemy.boss ? 5 : 1);
     gainRage(enemy.boss ? 32 : 9);
+    if (enemy.boss) {
+      const item = bossLoot[Math.floor(Math.random() * bossLoot.length)];
+      lootDrops.push({
+        x: enemy.x + enemy.size / 2,
+        y: enemy.y + enemy.size / 2,
+        item,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
     effects.push({
       type: "burst",
       x: enemy.x + enemy.size / 2,
@@ -655,6 +689,60 @@ function hurtEnemy(enemy, damage) {
     });
     spawnPixelParticles(enemy.x + enemy.size / 2, enemy.y + enemy.size / 2, enemy.boss ? "#e879f9" : "#fb7185", 10, 2.6, 0.4);
   }
+}
+
+function collectLoot(drop) {
+  const { item } = drop;
+  if (item.id === "time-stop") {
+    timeStopCharges += 1;
+  } else if (item.id === "might") {
+    characterUpgrades.damage += 0.2;
+  } else if (item.id === "range") {
+    characterUpgrades.range += 0.15;
+  } else if (item.id === "cooldown") {
+    characterUpgrades.cooldown = Math.max(0.4, characterUpgrades.cooldown * 0.88);
+    skills.forEach((skill) => { skill.cooldownLeft *= 0.88; });
+  } else if (item.id === "vitality") {
+    player.maxHealth += 25;
+    player.health = Math.min(player.maxHealth, player.health + 25);
+  } else if (item.id === "agility") {
+    player.speed *= 1.1;
+  }
+
+  lootNotice = `Nhặt được: ${item.name}`;
+  lootNoticeTime = 2.5;
+  effects.push({
+    type: "loot",
+    x: player.x + player.size / 2,
+    y: player.y + player.size / 2,
+    life: 0.8,
+    maxLife: 0.8,
+    color: item.color,
+  });
+  spawnPixelParticles(drop.x, drop.y, item.color, 20, 3.2, 0.55);
+  refreshControls();
+}
+
+function updateLootDrops() {
+  lootDrops.slice().forEach((drop) => {
+    if (Math.hypot(drop.x - (player.x + player.size / 2), drop.y - (player.y + player.size / 2)) < player.size / 2 + 20) {
+      lootDrops.splice(lootDrops.indexOf(drop), 1);
+      collectLoot(drop);
+    }
+  });
+}
+
+function activateTimeStop() {
+  if (timeStopCharges <= 0 || timeStopTime > 0 || gameOver || paused || inventoryOpen || levelChoicesRemaining > 0) return;
+  timeStopCharges -= 1;
+  timeStopTime = 6;
+  const cx = player.x + player.size / 2;
+  const cy = player.y + player.size / 2;
+  effects.push({ type: "time-stop", x: cx, y: cy, radius: Math.max(canvas.width, canvas.height), life: 0.7, maxLife: 0.7, color: "#7dd3fc" });
+  spawnPixelParticles(cx, cy, "#7dd3fc", 28, 4, 0.7);
+  lootNotice = "Ngưng đọng thời gian!";
+  lootNoticeTime = 2;
+  refreshControls();
 }
 
 function activateRageForm() {
@@ -963,6 +1051,7 @@ function updatePlayer(dt) {
 }
 
 function updateEnemies(dt) {
+  if (timeStopTime > 0) return;
   enemies.forEach((enemy) => {
     const dx = player.x - enemy.x;
     const dy = player.y - enemy.y;
@@ -1049,23 +1138,28 @@ function updateCombat(dt) {
 
 function update(dt) {
   if (!gameStarted || gameOver || paused || inventoryOpen || levelChoicesRemaining > 0) return;
+  const worldFrozen = timeStopTime > 0;
+  lootNoticeTime = Math.max(0, lootNoticeTime - dt);
   if (rageFormTime > 0) {
     rageFormTime = Math.max(0, rageFormTime - dt);
     if (rageFormTime === 0) renderMobileSkills();
   }
-  survivalTime += dt;
-  spawnTimer -= dt;
-  if (spawnTimer <= 0) {
-    if (enemies.length < 40) makeEnemy();
-    spawnTimer = Math.max(0.35, 1.1 - survivalTime * 0.004);
-  }
-  bossSpawnTimer -= dt;
-  if (bossSpawnTimer <= 0) {
-    if (enemies.length < 40) makeEnemy(true);
-    bossSpawnTimer = 55;
+  if (!worldFrozen) {
+    survivalTime += dt;
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      if (enemies.length < 40) makeEnemy();
+      spawnTimer = Math.max(0.35, 1.1 - survivalTime * 0.004);
+    }
+    bossSpawnTimer -= dt;
+    if (bossSpawnTimer <= 0) {
+      if (enemies.length < 40) makeEnemy(true);
+      bossSpawnTimer = 55;
+    }
   }
   updatePlayer(dt);
   updateCamera();
+  updateLootDrops();
   basicCooldown = Math.max(0, basicCooldown - dt);
   skills.forEach((skill) => { skill.cooldownLeft = Math.max(0, skill.cooldownLeft - dt); });
   if (mobileAttackPointerId !== null && basicCooldown <= 0) {
@@ -1074,6 +1168,7 @@ function update(dt) {
   }
   updateEnemies(dt);
   updateCombat(dt);
+  if (worldFrozen) timeStopTime = Math.max(0, timeStopTime - dt);
   refreshControls();
 }
 
@@ -1187,7 +1282,7 @@ function drawEnemy(enemy) {
   const cx = enemy.x + enemy.size / 2;
   const cy = enemy.y + enemy.size / 2;
   ctx.save();
-  ctx.fillStyle = enemy.hitFlash > 0 ? "#fff" : enemy.boss ? "#7e22ce" : "#b91c1c";
+  ctx.fillStyle = enemy.hitFlash > 0 ? "#fff" : timeStopTime > 0 ? "#38bdf8" : enemy.boss ? "#7e22ce" : "#b91c1c";
   ctx.beginPath();
   ctx.arc(cx, cy, enemy.size / 2, 0, Math.PI * 2);
   ctx.fill();
@@ -1327,6 +1422,12 @@ function drawEffects() {
       ctx.font = "bold 22px system-ui";
       ctx.textAlign = "center";
       ctx.fillText("THỨC TỈNH!", effect.x, effect.y - radius - 12);
+    } else if (effect.type === "time-stop") {
+      ctx.strokeStyle = effect.color;
+      ctx.lineWidth = 6 * (1 - progress) + 1;
+      ctx.beginPath();
+      ctx.arc(effect.x, effect.y, 22 + progress * effect.radius, 0, Math.PI * 2);
+      ctx.stroke();
     } else {
       ctx.fillStyle = effect.color;
       ctx.beginPath();
@@ -1513,6 +1614,34 @@ function drawGrassland(viewHeight) {
   }
 }
 
+function drawLootDrops() {
+  lootDrops.forEach((drop) => {
+    const pulse = 1 + Math.sin(performance.now() / 180 + drop.phase) * 0.12;
+    const { item } = drop;
+    ctx.save();
+    ctx.translate(drop.x, drop.y + Math.sin(performance.now() / 280 + drop.phase) * 4);
+    ctx.shadowColor = item.color;
+    ctx.shadowBlur = 18;
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.fillRect(-13 * pulse, -13 * pulse, 26 * pulse, 26 * pulse);
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-13 * pulse, -13 * pulse, 26 * pulse, 26 * pulse);
+    ctx.rotate(-Math.PI / 4);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = item.color;
+    ctx.font = "bold 18px system-ui";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(item.icon, 0, 1);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 10px system-ui";
+    ctx.fillText(item.name, 0, -25);
+    ctx.restore();
+  });
+}
+
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const { top: playTop, bottom: activeBottom } = getPlayBounds();
@@ -1522,6 +1651,7 @@ function draw() {
   ctx.save();
   ctx.translate(-camera.x, playTop - camera.y);
   drawGrassland(playBottom - playTop);
+  drawLootDrops();
 
   if (domain) {
     ctx.fillStyle = domain.pull ? "rgba(34, 211, 238, 0.14)" : "rgba(126, 34, 206, 0.17)";
@@ -1589,6 +1719,25 @@ function draw() {
   ctx.restore();
   drawHud();
 
+  if (timeStopTime > 0 && !gameOver) {
+    ctx.fillStyle = "rgba(56, 189, 248, 0.1)";
+    ctx.fillRect(0, playTop, canvas.width, playBottom - playTop);
+    ctx.fillStyle = "#e0f2fe";
+    ctx.font = "bold 14px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText(`NGƯNG THỜI GIAN · ${timeStopTime.toFixed(1)}s`, canvas.width / 2, playTop + 24);
+    ctx.textAlign = "left";
+  }
+  if (lootNoticeTime > 0) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.fillRect(canvas.width / 2 - 130, playBottom - 36, 260, 26);
+    ctx.fillStyle = "#fef3c7";
+    ctx.font = "bold 12px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText(lootNotice, canvas.width / 2, playBottom - 19);
+    ctx.textAlign = "left";
+  }
+
   if (gameOver) {
     ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
     ctx.fillRect(0, playTop, canvas.width, playBottom - playTop);
@@ -1648,6 +1797,7 @@ function restart() {
   renderMobileSkills();
   inventory.length = 0;
   enemies.length = 0;
+  lootDrops.length = 0;
   projectiles.length = 0;
   effects.length = 0;
   particles.length = 0;
@@ -1657,6 +1807,10 @@ function restart() {
   survivalTime = 0;
   spawnTimer = 0.6;
   bossSpawnTimer = 45;
+  timeStopCharges = 0;
+  timeStopTime = 0;
+  lootNotice = "";
+  lootNoticeTime = 0;
   score = 0;
   rage = 0;
   rageFormTime = 0;
@@ -1672,7 +1826,7 @@ function restart() {
   levelChoicesRemaining = 0;
   levelOffers = [];
   updateCamera();
-  for (let index = 0; index < 5; index += 1) makeEnemy();
+  for (let index = 0; index < 5; index += 1) makeEnemy(false, true);
   renderSkillPanel();
 }
 
@@ -1734,6 +1888,11 @@ mobileAttackButton.addEventListener("click", (event) => event.preventDefault());
 
 window.addEventListener("keydown", (event) => {
   if (!gameStarted) return;
+  if (event.code === "KeyT") {
+    event.preventDefault();
+    activateTimeStop();
+    return;
+  }
   const skillIndex = keySkillIndex(event.code);
   if (skillIndex >= 0) {
     event.preventDefault();
@@ -1792,6 +1951,7 @@ inventoryButton.addEventListener("click", () => {
   }
   renderSkillPanel();
 });
+timeStopButton.addEventListener("click", activateTimeStop);
 restartButton.addEventListener("click", restart);
 changeCharacterButton.addEventListener("click", () => {
   gameStarted = false;
