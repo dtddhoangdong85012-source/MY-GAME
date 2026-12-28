@@ -1,2 +1,17 @@
 # MY-GAME
-SSS
+
+## Chạy game
+
+Mở [index.html](index.html) trực tiếp trong trình duyệt, hoặc chạy máy chủ tĩnh:
+
+```bash
+python3 -m http.server 4173
+```
+
+Sau đó truy cập `http://localhost:4173`.
+
+## Điều khiển
+
+- `WASD` hoặc các phím mũi tên: di chuyển.
+- Chuột trái: đánh thường.
+- Giữ `1`, `2`, `3`, `4`: tích lực rồi thả để dùng kỹ năng.

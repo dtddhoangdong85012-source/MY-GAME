@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chiến Binh Pixel</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="title-bar">
+        <div>
+          <p class="eyebrow">ARCADE SURVIVAL</p>
+          <h1>Chiến Binh Pixel</h1>
+        </div>
+        <button id="change-character" class="secondary-button" type="button">
+          Đổi nhân vật
+        </button>
+      </header>
+
+      <section id="character-menu" class="character-menu">
+        <div class="menu-heading">
+          <p>Chọn chiến binh</p>
+          <h2>Mỗi nhân vật có bộ kỹ năng riêng</h2>
+        </div>
+        <div id="character-options" class="character-options"></div>
+      </section>
+
+      <section id="game-screen" class="game-screen" hidden>
+        <canvas id="game" width="640" height="400" aria-label="Bàn chơi game"></canvas>
+
+        <aside id="skill-panel" class="skill-panel" hidden></aside>
+
+        <div class="game-controls">
+          <button id="restart" class="control-button" type="button">Chơi lại</button>
+          <button id="pause" class="control-button" type="button">Tạm dừng</button>
+          <button id="continue" class="control-button" type="button" hidden>Tiếp tục</button>
+        </div>
+
+        <div class="instructions">
+          <span><kbd>WASD</kbd> / <kbd>Mũi tên</kbd> Di chuyển</span>
+          <span><kbd>1-4</kbd> Giữ để tích lực</span>
+          <span><kbd>Chuột trái</kbd> Đánh thường</span>
+        </div>
+      </section>
+    </main>
+
+    <script src="game.js"></script>
+  </body>
+</html>
