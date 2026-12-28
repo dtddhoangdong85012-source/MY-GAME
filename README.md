@@ -15,3 +15,4 @@ Sau đó truy cập `http://localhost:4173`.
 - `WASD` hoặc các phím mũi tên: di chuyển.
 - Chuột trái: đánh thường.
 - Giữ `1`, `2`, `3`, `4`: tích lực rồi thả để dùng kỹ năng.
+- Trên điện thoại: dùng cần điều hướng bên trái để di chuyển; nút bên phải để đánh thường và chạm/giữ bốn nút kỹ năng để tung chiêu.

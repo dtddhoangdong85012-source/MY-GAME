@@ -8,6 +8,10 @@ const skillPanel = document.getElementById("skill-panel");
 const characterMenu = document.getElementById("character-menu");
 const characterOptions = document.getElementById("character-options");
 const gameScreen = document.getElementById("game-screen");
+const joystickElement = document.getElementById("joystick");
+const joystickKnob = joystickElement.querySelector(".joystick-knob");
+const mobileSkillsElement = document.getElementById("mobile-skills");
+const mobileAttackButton = document.getElementById("mobile-attack");
 
 const arena = { left: 12, right: canvas.width - 12, top: 54, bottom: 322 };
 const player = {
@@ -41,6 +45,21 @@ const skillCatalog = [
   { id: "seamline", name: "Tuyến Cắt", hero: "Aren", description: "Bắn một luồng năng lượng hẹp, xuyên qua mọi kẻ địch trên đường đi.", type: "beam", color: "#a5f3fc", cooldown: 4.2 },
   { id: "aegis", name: "Màn Lệch Pha", hero: "Aren", description: "Bao phủ cơ thể bằng kết giới, giảm mạnh sát thương nhận vào trong chốc lát.", type: "ward", color: "#38bdf8", cooldown: 8 },
 ];
+const skillIcons = {
+  cleave: "⚔️",
+  windcut: "🌪️",
+  fireburst: "🔥",
+  domain: "✨",
+  firebolt: "🏹",
+  lightning: "⚡",
+  iceburst: "❄️",
+  shadowstep: "💨",
+  sunring: "☀️",
+  fold: "🌀",
+  repulse: "💥",
+  seamline: "〰️",
+  aegis: "🛡️",
+};
 
 const characters = [
   {
@@ -94,6 +113,9 @@ const projectiles = [];
 const effects = [];
 const particles = [];
 const mouse = { x: player.x, y: player.y, aiming: false };
+const joystick = { pointerId: null, x: 0, y: 0 };
+const mobileSkillButtons = [];
+let mobileAttackPointerId = null;
 let wave = 1;
 let score = 0;
 let gameOver = false;
@@ -133,6 +155,25 @@ function directionTo(targetX, targetY) {
 
 function getAimDirection() {
   return mouse.aiming ? directionTo(mouse.x, mouse.y) : player.facing;
+}
+
+function aimAtNearestEnemy() {
+  let nearest = null;
+  let nearestDistance = Infinity;
+  enemies.forEach((enemy) => {
+    const distance = Math.hypot(
+      enemy.x + enemy.size / 2 - (player.x + player.size / 2),
+      enemy.y + enemy.size / 2 - (player.y + player.size / 2),
+    );
+    if (distance < nearestDistance) {
+      nearest = enemy;
+      nearestDistance = distance;
+    }
+  });
+  if (nearest) {
+    player.facing = directionTo(nearest.x + nearest.size / 2, nearest.y + nearest.size / 2);
+  }
+  mouse.aiming = false;
 }
 
 function makeEnemy(isBoss = false) {
@@ -228,6 +269,7 @@ function refreshControls() {
   continueButton.disabled = levelChoicesRemaining > 0 || intermissionSkillToEquip !== null;
   pauseButton.textContent = paused ? "Tiếp tục trận" : "Tạm dừng";
   pauseButton.disabled = levelChoicesRemaining > 0;
+  updateMobileControls();
 }
 
 function renderSkillPanel() {
@@ -332,7 +374,82 @@ function equipSkill(skillId, slotIndex) {
   } else {
     intermissionSkillToEquip = null;
   }
+  renderMobileSkills();
   renderSkillPanel();
+}
+
+function renderMobileSkills() {
+  mobileSkillsElement.replaceChildren();
+  mobileSkillButtons.length = 0;
+  skills.forEach((skill, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mobile-skill-button";
+    button.style.setProperty("--skill-color", skill.color);
+    button.setAttribute("aria-label", `Kỹ năng ${index + 1}: ${skill.name}`);
+    const icon = document.createElement("span");
+    icon.className = "skill-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = skillIcons[skill.id] || "✦";
+    const name = document.createElement("span");
+    name.className = "skill-name";
+    name.textContent = skill.name;
+    const key = document.createElement("span");
+    key.className = "skill-key";
+    key.textContent = String(index + 1);
+    const status = document.createElement("span");
+    status.className = "skill-status";
+    status.setAttribute("aria-hidden", "true");
+    button.append(icon, name, key, status);
+    button.addEventListener("pointerdown", (event) => startMobileSkill(event, index));
+    button.addEventListener("pointerup", (event) => releaseMobileSkill(event, index));
+    button.addEventListener("pointercancel", () => cancelMobileSkill(index));
+    button.addEventListener("click", (event) => event.preventDefault());
+    mobileSkillsElement.append(button);
+    mobileSkillButtons.push({ button, status });
+  });
+}
+
+function startMobileSkill(event, index) {
+  event.preventDefault();
+  const skill = skills[index];
+  if (!skill || skill.cooldownLeft > 0 || gameOver || paused || levelChoicesRemaining > 0) return;
+  skill.chargeStarted = performance.now();
+  event.currentTarget.setPointerCapture(event.pointerId);
+  mobileSkillButtons[index]?.button.classList.add("is-charging");
+}
+
+function releaseMobileSkill(event, index) {
+  const skill = skills[index];
+  if (!skill || skill.chargeStarted === null) return;
+  event.preventDefault();
+  const charge = Math.min(1, (performance.now() - skill.chargeStarted) / 1500);
+  skill.chargeStarted = null;
+  aimAtNearestEnemy();
+  activateSkill(index, charge);
+  updateMobileControls();
+}
+
+function cancelMobileSkill(index) {
+  const skill = skills[index];
+  if (skill) skill.chargeStarted = null;
+  updateMobileControls();
+}
+
+function updateMobileControls() {
+  const blocked = gameOver || paused || levelChoicesRemaining > 0;
+  mobileAttackButton.classList.toggle("is-disabled", blocked || basicCooldown > 0);
+  mobileSkillButtons.forEach(({ button, status }, index) => {
+    const skill = skills[index];
+    if (!skill) return;
+    const cooling = skill.cooldownLeft > 0;
+    const charging = skill.chargeStarted !== null;
+    button.classList.toggle("is-disabled", blocked || cooling);
+    button.classList.toggle("is-cooling", cooling);
+    button.classList.toggle("is-charging", charging);
+    status.textContent = cooling ? skill.cooldownLeft.toFixed(1) :
+      charging ? `${Math.round(Math.min(1, (performance.now() - skill.chargeStarted) / 1500) * 100)}%` : "";
+  });
 }
 
 function hurtEnemy(enemy, damage) {
@@ -533,10 +650,13 @@ function updatePlayer(dt) {
   if (keys.has("arrowright") || keys.has("d")) dx += 1;
   if (keys.has("arrowup") || keys.has("w")) dy -= 1;
   if (keys.has("arrowdown") || keys.has("s")) dy += 1;
+  dx += joystick.x;
+  dy += joystick.y;
   if (dx || dy) {
     const length = Math.hypot(dx, dy);
-    dx /= length;
-    dy /= length;
+    const strength = Math.min(1, length);
+    dx = (dx / length) * strength;
+    dy = (dy / length) * strength;
     player.facing = { x: dx, y: dy };
     player.x += dx * player.speed * 60 * dt;
     player.y += dy * player.speed * 60 * dt;
@@ -631,6 +751,10 @@ function update(dt) {
   updatePlayer(dt);
   basicCooldown = Math.max(0, basicCooldown - dt);
   skills.forEach((skill) => { skill.cooldownLeft = Math.max(0, skill.cooldownLeft - dt); });
+  if (mobileAttackPointerId !== null && basicCooldown <= 0) {
+    aimAtNearestEnemy();
+    basicAttack();
+  }
   if (!betweenWaves) updateEnemies(dt);
   updateCombat(dt);
   waveBanner = Math.max(0, waveBanner - dt);
@@ -1075,12 +1199,15 @@ function restart() {
   player.facing = { x: 1, y: 0 };
   player.invulnerable = 0;
   skills.splice(0, skills.length, ...selectedCharacter.skills.map(createSkill));
+  renderMobileSkills();
   inventory.length = 0;
   enemies.length = 0;
   projectiles.length = 0;
   effects.length = 0;
   particles.length = 0;
   keys.clear();
+  resetJoystick();
+  mobileAttackPointerId = null;
   wave = 1;
   score = 0;
   gameOver = false;
@@ -1102,6 +1229,58 @@ function restart() {
 function keySkillIndex(code) {
   return ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code);
 }
+
+function moveJoystick(event) {
+  if (joystick.pointerId !== event.pointerId) return;
+  const rect = joystickElement.getBoundingClientRect();
+  const maxDistance = Math.max(1, (rect.width - joystickKnob.offsetWidth) / 2 - 3);
+  const dx = event.clientX - (rect.left + rect.width / 2);
+  const dy = event.clientY - (rect.top + rect.height / 2);
+  const distance = Math.hypot(dx, dy);
+  const scale = distance > maxDistance ? maxDistance / distance : 1;
+  const offsetX = dx * scale;
+  const offsetY = dy * scale;
+  joystick.x = offsetX / maxDistance;
+  joystick.y = offsetY / maxDistance;
+  if (Math.hypot(joystick.x, joystick.y) < 0.12) {
+    joystick.x = 0;
+    joystick.y = 0;
+  }
+  joystickKnob.style.transform = `translate(calc(-50% + ${offsetX}px), calc(-50% + ${offsetY}px))`;
+}
+
+function resetJoystick() {
+  joystick.pointerId = null;
+  joystick.x = 0;
+  joystick.y = 0;
+  joystickKnob.style.transform = "translate(-50%, -50%)";
+}
+
+joystickElement.addEventListener("pointerdown", (event) => {
+  if (joystick.pointerId !== null) return;
+  event.preventDefault();
+  joystick.pointerId = event.pointerId;
+  joystickElement.setPointerCapture(event.pointerId);
+  moveJoystick(event);
+});
+joystickElement.addEventListener("pointermove", moveJoystick);
+joystickElement.addEventListener("pointerup", resetJoystick);
+joystickElement.addEventListener("pointercancel", resetJoystick);
+joystickElement.addEventListener("lostpointercapture", resetJoystick);
+mobileAttackButton.addEventListener("pointerdown", (event) => {
+  if (mobileAttackPointerId !== null) return;
+  event.preventDefault();
+  mobileAttackPointerId = event.pointerId;
+  mobileAttackButton.setPointerCapture(event.pointerId);
+  aimAtNearestEnemy();
+  basicAttack();
+});
+mobileAttackButton.addEventListener("pointerup", (event) => {
+  if (mobileAttackPointerId === event.pointerId) mobileAttackPointerId = null;
+});
+mobileAttackButton.addEventListener("pointercancel", () => { mobileAttackPointerId = null; });
+mobileAttackButton.addEventListener("lostpointercapture", () => { mobileAttackPointerId = null; });
+mobileAttackButton.addEventListener("click", (event) => event.preventDefault());
 
 window.addEventListener("keydown", (event) => {
   if (!gameStarted) return;
@@ -1147,6 +1326,10 @@ canvas.addEventListener("mouseleave", () => { mouse.aiming = false; });
 pauseButton.addEventListener("click", () => {
   if (gameOver || levelChoicesRemaining > 0) return;
   paused = !paused;
+  if (paused) {
+    resetJoystick();
+    mobileAttackPointerId = null;
+  }
   refreshControls();
 });
 continueButton.addEventListener("click", () => {
@@ -1161,6 +1344,10 @@ changeCharacterButton.addEventListener("click", () => {
   gameStarted = false;
   selectedCharacter = null;
   keys.clear();
+  resetJoystick();
+  mobileAttackPointerId = null;
+  mobileSkillsElement.replaceChildren();
+  mobileSkillButtons.length = 0;
   characterMenu.hidden = false;
   gameScreen.hidden = true;
 });

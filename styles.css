@@ -144,6 +144,10 @@ h1 {
   overflow: hidden;
 }
 
+.mobile-controls {
+  display: none;
+}
+
 #game {
   display: block;
   width: min(640px, calc(100vw - 34px));
@@ -260,5 +264,308 @@ kbd {
 
   .instructions {
     display: none;
+  }
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .mobile-controls {
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 0 10px 12px;
+    pointer-events: none;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .joystick {
+    position: relative;
+    width: 96px;
+    height: 96px;
+    flex: 0 0 auto;
+    border: 2px solid rgba(226, 232, 240, 0.48);
+    border-radius: 50%;
+    background: rgba(15, 23, 42, 0.46);
+    box-shadow: inset 0 0 0 10px rgba(148, 163, 184, 0.08), 0 4px 18px rgba(0, 0, 0, 0.35);
+    pointer-events: auto;
+    touch-action: none;
+  }
+
+  .joystick-knob {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 42px;
+    height: 42px;
+    border: 2px solid rgba(255, 255, 255, 0.8);
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #94a3b8, #334155 75%);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+
+  .mobile-action-dock {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: auto;
+  }
+
+  .mobile-attack,
+  .mobile-skill-button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    padding: 0;
+    color: #f8fafc;
+    border: 2px solid rgba(255, 255, 255, 0.78);
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 28%, #475569, #0f172a 78%);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5), inset 0 0 0 3px rgba(255, 255, 255, 0.12);
+    touch-action: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-attack {
+    width: 54px;
+    height: 54px;
+    flex-direction: column;
+    gap: 1px;
+    border-color: #fbbf24;
+    background: radial-gradient(circle at 35% 28%, #f97316, #7c2d12 78%);
+  }
+
+  .mobile-attack span {
+    font-size: 22px;
+    line-height: 1;
+  }
+
+  .mobile-attack small {
+    font-size: 9px;
+    font-weight: 800;
+  }
+
+  .mobile-skills {
+    display: grid;
+    grid-template-columns: repeat(2, 48px);
+    gap: 5px;
+  }
+
+  .mobile-skill-button {
+    width: 48px;
+    height: 48px;
+    flex-direction: column;
+    border-color: var(--skill-color);
+    background: radial-gradient(circle at 35% 28%, color-mix(in srgb, var(--skill-color), #fff 22%), color-mix(in srgb, var(--skill-color), #0f172a 75%) 78%);
+  }
+
+  .mobile-skill-button .skill-icon {
+    font-size: 19px;
+    line-height: 1;
+    filter: drop-shadow(0 1px 2px #0f172a);
+  }
+
+  .mobile-skill-button .skill-name {
+    max-width: 44px;
+    overflow: hidden;
+    font-size: 7px;
+    font-weight: 900;
+    line-height: 1.15;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px #0f172a;
+  }
+
+  .mobile-skill-button .skill-key {
+    position: absolute;
+    top: -4px;
+    right: -3px;
+    min-width: 15px;
+    height: 15px;
+    padding: 1px 3px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 8px;
+    background: #0f172a;
+    font-size: 9px;
+    font-weight: 900;
+    line-height: 12px;
+  }
+
+  .mobile-skill-button .skill-status {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: inherit;
+    background: rgba(2, 6, 23, 0.76);
+    font-size: 11px;
+    font-weight: 900;
+    text-shadow: 0 1px 2px #000;
+  }
+
+  .mobile-skill-button.is-cooling .skill-status,
+  .mobile-skill-button.is-charging .skill-status {
+    display: flex;
+  }
+
+  .mobile-skill-button.is-disabled,
+  .mobile-attack.is-disabled {
+    filter: grayscale(0.8);
+    opacity: 0.65;
+  }
+}
+
+@media (max-width: 380px) {
+  .mobile-controls {
+    padding-right: 7px;
+    padding-bottom: 9px;
+    padding-left: 7px;
+  }
+
+  .joystick {
+    width: 82px;
+    height: 82px;
+  }
+
+  .mobile-action-dock {
+    gap: 5px;
+  }
+
+  .mobile-attack {
+    width: 48px;
+    height: 48px;
+  }
+
+  .mobile-skills {
+    grid-template-columns: repeat(2, 43px);
+    gap: 4px;
+  }
+
+  .mobile-skill-button {
+    width: 43px;
+    height: 43px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 600px) and (pointer: coarse) {
+  .app-shell {
+    display: flex;
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+    flex-direction: column;
+    padding: 4px 8px;
+  }
+
+  .title-bar {
+    flex: 0 0 auto;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+
+  .eyebrow {
+    display: none;
+  }
+
+  h1 {
+    font-size: 1.15rem;
+  }
+
+  .secondary-button {
+    padding: 5px 8px;
+    font-size: 0.75rem;
+  }
+
+  .character-menu {
+    max-height: calc(100vh - 52px);
+    max-height: calc(100dvh - 52px);
+    padding: 12px;
+    overflow-y: auto;
+  }
+
+  .menu-heading {
+    margin-bottom: 8px;
+  }
+
+  .character-card {
+    min-height: 150px;
+    padding: 10px;
+  }
+
+  .pixel-preview {
+    width: 48px;
+    height: 48px;
+  }
+
+  .game-screen {
+    width: min(100%, calc(160vh - 109px));
+    width: min(100%, calc(160dvh - 109px));
+    margin: auto;
+  }
+
+  #game {
+    width: 100%;
+    max-height: calc(100vh - 68px);
+    max-height: calc(100dvh - 68px);
+  }
+
+  .game-controls {
+    position: absolute;
+    z-index: 4;
+    top: 4px;
+    right: 4px;
+    gap: 4px;
+    padding: 0;
+    background: transparent;
+  }
+
+  .control-button {
+    padding: 5px 8px;
+    font-size: 0.7rem;
+  }
+
+  .instructions {
+    display: none;
+  }
+
+  .mobile-controls {
+    padding: 0 8px 8px;
+  }
+
+  .joystick {
+    width: 76px;
+    height: 76px;
+  }
+
+  .joystick-knob {
+    width: 34px;
+    height: 34px;
+  }
+
+  .mobile-attack {
+    width: 46px;
+    height: 46px;
+  }
+
+  .mobile-attack span {
+    font-size: 18px;
+  }
+
+  .mobile-skills {
+    grid-template-columns: repeat(2, 42px);
+    gap: 4px;
+  }
+
+  .mobile-skill-button {
+    width: 42px;
+    height: 42px;
   }
 }
