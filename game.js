@@ -2,7 +2,7 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 const restartButton = document.getElementById("restart");
 const pauseButton = document.getElementById("pause");
-const continueButton = document.getElementById("continue");
+const inventoryButton = document.getElementById("inventory");
 const changeCharacterButton = document.getElementById("change-character");
 const skillPanel = document.getElementById("skill-panel");
 const characterMenu = document.getElementById("character-menu");
@@ -13,7 +13,18 @@ const joystickKnob = joystickElement.querySelector(".joystick-knob");
 const mobileSkillsElement = document.getElementById("mobile-skills");
 const mobileAttackButton = document.getElementById("mobile-attack");
 
-const arena = { left: 12, right: canvas.width - 12, top: 54, bottom: 322 };
+const mobileViewport = window.matchMedia("(pointer: coarse), (max-width: 760px)");
+let mobileCanvas = mobileViewport.matches;
+let mobileSafeTop = 0;
+let mobileSafeBottom = 0;
+const worldScale = 5;
+const arena = {
+  left: 12,
+  right: canvas.width * worldScale - 12,
+  top: 12,
+  bottom: canvas.height * worldScale - 12,
+};
+const camera = { x: 0, y: 0 };
 const player = {
   x: 300,
   y: 180,
@@ -116,27 +127,112 @@ const mouse = { x: player.x, y: player.y, aiming: false };
 const joystick = { pointerId: null, x: 0, y: 0 };
 const mobileSkillButtons = [];
 let mobileAttackPointerId = null;
-let wave = 1;
 let score = 0;
 let gameOver = false;
-let waveBanner = 1.5;
 let lastFrame = 0;
-let spawnDelay = 0;
+let survivalTime = 0;
+let spawnTimer = 0;
+let bossSpawnTimer = 45;
 let domain = null;
 let ward = null;
 let hitFlash = 0;
 let basicCooldown = 0;
-let betweenWaves = false;
 let paused = false;
+let inventoryOpen = false;
 let levelChoicesRemaining = 0;
 let levelOffers = [];
-let pendingSkillToEquip = null;
-let intermissionSkillToEquip = null;
 let selectedCharacter = null;
+let awakenedCharacter = null;
 let gameStarted = false;
+let rage = 0;
+let rageFormTime = 0;
+const characterUpgrades = { damage: 1, range: 1, cooldown: 1 };
+const statUpgrades = [
+  { id: "might", name: "Sức mạnh", description: "Sát thương tăng 15%.", color: "#fb7185" },
+  { id: "range", name: "Tầm đánh", description: "Phạm vi kỹ năng tăng 12%.", color: "#67e8f9" },
+  { id: "cooldown", name: "Hồi chiêu", description: "Thời gian hồi kỹ năng giảm 10%.", color: "#c084fc" },
+  { id: "vitality", name: "Sinh lực", description: "Máu tối đa +18 và hồi 18 máu.", color: "#4ade80" },
+  { id: "agility", name: "Nhanh nhẹn", description: "Tốc độ di chuyển tăng 8%.", color: "#facc15" },
+];
+
+const awakenedSkillNames = {
+  cleave: "Nguyệt Trảm",
+  windcut: "Long Quyển Phong",
+  fireburst: "Phượng Hoàng Bạo",
+  domain: "Thiên Ma Lĩnh Vực",
+  firebolt: "Hỏa Phượng Tiễn",
+  lightning: "Lôi Long Thương",
+  iceburst: "Băng Long Vỡ",
+  shadowstep: "Ảnh Diệt",
+  sunring: "Thái Dương Thần Luân",
+  fold: "Hố Đen Thức Tỉnh",
+  repulse: "Chấn Thiên",
+  seamline: "Tuyến Cắt Tối Thượng",
+  aegis: "Thần Thuẫn",
+};
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
+}
+
+function getPlayBounds() {
+  const top = mobileCanvas ? mobileSafeTop + 84 : 48;
+  const bottom = mobileCanvas
+    ? Math.max(top + 80, canvas.height - mobileSafeBottom - 112)
+    : canvas.height - 66;
+  return { top, bottom };
+}
+
+function getSkillDisplayName(skill) {
+  return rageFormTime > 0 ? awakenedSkillNames[skill.id] : skill.name;
+}
+
+function resizeGameCanvas() {
+  const nextMobileCanvas = mobileViewport.matches;
+  const width = nextMobileCanvas ? Math.max(320, Math.round(gameScreen.clientWidth || window.innerWidth)) : 640;
+  const height = nextMobileCanvas ? Math.max(320, Math.round(gameScreen.clientHeight || window.innerHeight)) : 400;
+  const gameStyle = window.getComputedStyle(gameScreen);
+  const nextSafeTop = Number.parseFloat(gameStyle.getPropertyValue("--safe-area-top")) || 0;
+  const nextSafeBottom = Number.parseFloat(gameStyle.getPropertyValue("--safe-area-bottom")) || 0;
+  const layoutChanged = mobileSafeTop !== nextSafeTop || mobileSafeBottom !== nextSafeBottom;
+  mobileSafeTop = nextSafeTop;
+  mobileSafeBottom = nextSafeBottom;
+  if (canvas.width === width && canvas.height === height && mobileCanvas === nextMobileCanvas && !layoutChanged) return;
+
+  const previousWidth = arena.right - arena.left;
+  const previousHeight = arena.bottom - arena.top;
+  mobileCanvas = nextMobileCanvas;
+  canvas.width = width;
+  canvas.height = height;
+  arena.left = 12;
+  arena.right = canvas.width * worldScale - 12;
+  arena.top = 12;
+  arena.bottom = canvas.height * worldScale - 12;
+  if (gameStarted && previousWidth > 0 && previousHeight > 0) {
+    const scaleX = (arena.right - arena.left) / previousWidth;
+    const scaleY = (arena.bottom - arena.top) / previousHeight;
+    const scaleEntity = (entity) => {
+      entity.x = arena.left + (entity.x - 12) * scaleX;
+      entity.y = arena.top + (entity.y - 12) * scaleY;
+      if (Number.isFinite(entity.endX)) entity.endX = arena.left + (entity.endX - 12) * scaleX;
+      if (Number.isFinite(entity.endY)) entity.endY = arena.top + (entity.endY - 12) * scaleY;
+    };
+    [player, ...enemies, ...projectiles, ...effects, ...particles].forEach(scaleEntity);
+    if (domain) scaleEntity(domain);
+    mouse.x = arena.left + (mouse.x - 12) * scaleX;
+    mouse.y = arena.top + (mouse.y - 12) * scaleY;
+  } else {
+    player.x = clamp(player.x, arena.left, arena.right - player.size);
+    player.y = clamp(player.y, arena.top, arena.bottom - player.size);
+  }
+  updateCamera();
+}
+
+function updateCamera() {
+  const { top, bottom } = getPlayBounds();
+  const viewHeight = Math.max(1, bottom - top);
+  camera.x = clamp(player.x + player.size / 2 - canvas.width / 2, 0, arena.right + 12 - canvas.width);
+  camera.y = clamp(player.y + player.size / 2 - viewHeight / 2, 0, arena.bottom + 12 - viewHeight);
 }
 
 function overlaps(a, b) {
@@ -177,31 +273,41 @@ function aimAtNearestEnemy() {
 }
 
 function makeEnemy(isBoss = false) {
+  const size = isBoss ? 48 : 22 + Math.random() * 8;
   const side = Math.floor(Math.random() * 4);
-  const x = side === 0 ? arena.left : side === 1 ? arena.right - 28 : arena.left + Math.random() * (arena.right - arena.left - 28);
-  const y = side === 2 ? arena.top : side === 3 ? arena.bottom - 28 : arena.top + Math.random() * (arena.bottom - arena.top - 28);
-  const size = isBoss ? 42 : 22 + Math.random() * 8;
-  const baseHealth = 2 + Math.floor(wave / 2);
+  const { bottom } = getPlayBounds();
+  const visibleHeight = Math.max(1, bottom - top);
+  const horizontalOffset = canvas.width * (0.55 + Math.random() * 0.3);
+  const verticalOffset = visibleHeight * (0.55 + Math.random() * 0.3);
+  let x;
+  let y;
+  if (side === 0) {
+    x = camera.x - horizontalOffset - size;
+    y = camera.y + Math.random() * visibleHeight;
+  } else if (side === 1) {
+    x = camera.x + canvas.width + horizontalOffset;
+    y = camera.y + Math.random() * visibleHeight;
+  } else if (side === 2) {
+    x = camera.x + Math.random() * canvas.width;
+    y = camera.y - verticalOffset - size;
+  } else {
+    x = camera.x + Math.random() * canvas.width;
+    y = camera.y + visibleHeight + verticalOffset;
+  }
+  x = clamp(x, arena.left, arena.right - size);
+  y = clamp(y, arena.top, arena.bottom - size);
+  const baseHealth = 2 + Math.min(18, Math.floor(survivalTime / 75));
   enemies.push({
     x,
     y,
     size,
-    health: isBoss ? baseHealth * 8 : baseHealth,
-    maxHealth: isBoss ? baseHealth * 8 : baseHealth,
-    speed: isBoss ? 0.72 + Math.min(wave * 0.025, 0.55) : 0.8 + Math.min(wave * 0.035, 1.2),
+    health: isBoss ? baseHealth * 10 : baseHealth,
+    maxHealth: isBoss ? baseHealth * 10 : baseHealth,
+    speed: isBoss ? 0.72 + Math.min(survivalTime / 360, 0.55) : 0.8 + Math.min(survivalTime / 150, 1.2),
     boss: isBoss,
     hitFlash: 0,
     attackCooldown: 0,
   });
-}
-
-function startWave() {
-  const count = wave + 2;
-  for (let i = 0; i < count; i += 1) makeEnemy();
-  makeEnemy(true);
-  betweenWaves = false;
-  waveBanner = 2.1;
-  refreshControls();
 }
 
 function gainXp(amount) {
@@ -213,6 +319,7 @@ function gainXp(amount) {
     player.maxHealth += 6;
     player.health = Math.min(player.maxHealth, player.health + 22);
     levelChoicesRemaining += 1;
+    levelOffers = [];
     effects.push({ type: "level", x: player.x, y: player.y, life: 1.2, maxLife: 1.2 });
   }
   renderSkillPanel();
@@ -258,18 +365,108 @@ function renderCharacterMenu() {
 function selectCharacter(characterId) {
   selectedCharacter = characters.find((character) => character.id === characterId);
   if (!selectedCharacter) return;
+  awakenedCharacter = {
+    ...selectedCharacter,
+    palette: {
+      ...selectedCharacter.palette,
+      hair: "#fef3c7",
+      robe: "#7c2d12",
+      trim: "#fb923c",
+      weapon: "#fde047",
+    },
+  };
   characterMenu.hidden = true;
   gameScreen.hidden = false;
+  document.body.classList.toggle("game-active", mobileViewport.matches);
+  resizeGameCanvas();
   gameStarted = true;
   restart();
 }
 
 function refreshControls() {
-  continueButton.hidden = !betweenWaves || levelChoicesRemaining > 0;
-  continueButton.disabled = levelChoicesRemaining > 0 || intermissionSkillToEquip !== null;
+  const inventoryLabel = `Kho (${inventory.length})`;
+  if (inventoryButton.textContent !== inventoryLabel) inventoryButton.textContent = inventoryLabel;
+  inventoryButton.disabled = levelChoicesRemaining > 0;
   pauseButton.textContent = paused ? "Tiếp tục trận" : "Tạm dừng";
   pauseButton.disabled = levelChoicesRemaining > 0;
   updateMobileControls();
+}
+
+function shuffle(items) {
+  const shuffled = [...items];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const otherIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[otherIndex]] = [shuffled[otherIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
+function buildLevelOffers() {
+  const skillOffers = shuffle([...skills, ...inventory].filter((skill) => skill.level < 5)).slice(0, 1).map((skill) => ({
+    type: "skill",
+    id: skill.id,
+    name: `${skillIcons[skill.id] || "✦"} ${skill.name} · Cấp ${skill.level + 1}`,
+    description: `Tăng sát thương, tầm đánh và hiệu ứng hình thái ${skill.level + 1}.`,
+    color: skill.color,
+  }));
+  const ownedIds = new Set([...skills, ...inventory].map((skill) => skill.id));
+  const newSkillOffers = shuffle(skillCatalog.filter((skill) => !ownedIds.has(skill.id))).slice(0, 1).map((skill) => ({
+    type: "inventory",
+    id: skill.id,
+    name: `${skillIcons[skill.id] || "✦"} ${skill.name} · Cất vào kho`,
+    description: `${skill.description} Giữ nguyên bộ kỹ năng và đổi sau qua nút Kho.`,
+    color: skill.color,
+  }));
+  const chosenOffers = [...skillOffers, ...newSkillOffers];
+  const statOffers = shuffle(statUpgrades).slice(0, 3 - chosenOffers.length).map((upgrade) => ({
+    type: "stat",
+    ...upgrade,
+  }));
+  return [...chosenOffers, ...statOffers];
+}
+
+function applyUpgrade(offer) {
+  if (offer.type === "skill") {
+    const skill = [...skills, ...inventory].find((entry) => entry.id === offer.id);
+    if (!skill || skill.level >= 5) return;
+    skill.level += 1;
+    const upgradedCooldown = skill.cooldown * (1 - (skill.level - 1) * 0.08) * characterUpgrades.cooldown;
+    skill.cooldownLeft = Math.min(skill.cooldownLeft, upgradedCooldown);
+    effects.push({
+      type: "evolve",
+      x: player.x + player.size / 2,
+      y: player.y + player.size / 2,
+      life: 1.2,
+      maxLife: 1.2,
+      color: skill.color,
+      skillLevel: skill.level,
+    });
+    spawnPixelParticles(player.x + player.size / 2, player.y + player.size / 2, skill.color, 20 + skill.level * 4, 3, 0.6);
+  } else if (offer.type === "inventory") {
+    inventory.push(createSkill(offer.id));
+    effects.push({
+      type: "evolve",
+      x: player.x + player.size / 2,
+      y: player.y + player.size / 2,
+      life: 1.2,
+      maxLife: 1.2,
+      color: offer.color,
+      skillLevel: 1,
+    });
+    spawnPixelParticles(player.x + player.size / 2, player.y + player.size / 2, offer.color, 18, 2.8, 0.55);
+  } else if (offer.id === "might") {
+    characterUpgrades.damage += 0.15;
+  } else if (offer.id === "range") {
+    characterUpgrades.range += 0.12;
+  } else if (offer.id === "cooldown") {
+    characterUpgrades.cooldown = Math.max(0.45, characterUpgrades.cooldown * 0.9);
+    skills.forEach((skill) => { skill.cooldownLeft *= 0.9; });
+  } else if (offer.id === "vitality") {
+    player.maxHealth += 18;
+    player.health = Math.min(player.maxHealth, player.health + 18);
+  } else if (offer.id === "agility") {
+    player.speed *= 1.08;
+  }
 }
 
 function renderSkillPanel() {
@@ -277,79 +474,66 @@ function renderSkillPanel() {
   const title = document.createElement("h2");
   const description = document.createElement("p");
 
-  if (pendingSkillToEquip || intermissionSkillToEquip) {
-    const selectedId = pendingSkillToEquip || intermissionSkillToEquip;
-    const selectedSkill = skillCatalog.find((skill) => skill.id === selectedId);
-    title.textContent = `Chọn ô để trang bị ${selectedSkill.name}`;
-    description.textContent = "Kỹ năng đang ở ô được chọn sẽ chuyển vào kho.";
-    skillPanel.append(title, description);
-    skills.forEach((skill, index) => {
-      skillPanel.append(createPanelButton(
-        `Ô ${index + 1}: ${skill.name}`,
-        "choice-card",
-        () => equipSkill(selectedId, index),
-      ));
-    });
-    skillPanel.hidden = false;
-    refreshControls();
-    return;
-  }
-
   if (levelChoicesRemaining > 0) {
-    title.textContent = `Lên cấp ${player.level} — chọn một kỹ năng`;
-    description.textContent = "Chọn chiêu từ các nhân vật nguyên bản; kỹ năng cũ sẽ được cất vào kho.";
+    title.textContent = `Cấp ${player.level} · Chọn một nâng cấp`;
+    description.textContent = levelChoicesRemaining > 1
+      ? `Còn ${levelChoicesRemaining} lượt chọn. Kỹ năng tối đa cấp 5.`
+      : "Nâng kỹ năng hoặc chọn chỉ số nhân vật. Trận đấu tạm dừng khi chọn.";
     skillPanel.append(title, description);
-    if (levelOffers.length === 0) {
-      const activeIds = new Set(skills.map((skill) => skill.id));
-      const available = skillCatalog.filter((skill) => !activeIds.has(skill.id));
-      levelOffers = available.sort(() => Math.random() - 0.5).slice(0, Math.min(3, available.length));
-    }
-    levelOffers.forEach((skill) => {
-      const button = createPanelButton(
-        `${skill.name} · ${skill.hero} — ${skill.description}`,
-        "choice-card",
-        () => {
-          pendingSkillToEquip = skill.id;
-          renderSkillPanel();
-        },
-      );
-      button.style.borderColor = skill.color;
-      skillPanel.append(button);
-    });
-    skillPanel.append(createPanelButton(
-      "Giữ nguyên kỹ năng",
-      "choice-card",
-      () => {
+    if (levelOffers.length === 0) levelOffers = buildLevelOffers();
+    levelOffers.forEach((offer) => {
+      const button = createPanelButton("", "choice-card level-upgrade", () => {
+        applyUpgrade(offer);
         levelChoicesRemaining -= 1;
         levelOffers = [];
+        renderMobileSkills();
         renderSkillPanel();
-      },
-    ));
+      });
+      const name = document.createElement("strong");
+      name.textContent = offer.name;
+      const detail = document.createElement("small");
+      detail.textContent = offer.description;
+      button.append(name, detail);
+      button.style.borderColor = offer.color;
+      skillPanel.append(button);
+    });
     skillPanel.hidden = false;
     refreshControls();
     return;
   }
 
-  if (betweenWaves) {
-    title.textContent = `Wave ${wave} đã hoàn thành`;
-    description.textContent = "Bạn có thể di chuyển và thử chiêu. Chọn kỹ năng trong kho để đổi vào một ô.";
+  if (inventoryOpen) {
+    title.textContent = `Kho kỹ năng · ${inventory.length}`;
+    description.textContent = "Chọn ô muốn thay rồi bấm Trang bị. Skill cũ sẽ được cất lại.";
     skillPanel.append(title, description);
     if (inventory.length === 0) {
       const empty = document.createElement("p");
-      empty.textContent = "Kho kỹ năng đang trống — lên cấp để mở khóa kỹ năng mới.";
+      empty.textContent = "Kho đang trống. Chọn thẻ cất skill khi lên cấp để lưu kỹ năng mới.";
       skillPanel.append(empty);
-    } else {
-      inventory.forEach((skill) => {
-        skillPanel.append(createPanelButton(
-          `${skill.name} · ${skill.hero} (Cấp ${skill.level})`,
-          "choice-card",
-          () => {
-            intermissionSkillToEquip = skill.id;
-            renderSkillPanel();
-          },
-        ));
-      });
     }
+    inventory.forEach((skill) => {
+      const row = document.createElement("div");
+      row.className = "inventory-skill";
+      const name = document.createElement("strong");
+      name.textContent = `${skillIcons[skill.id] || "✦"} ${skill.name} · Cấp ${skill.level}`;
+      const slot = document.createElement("select");
+      slot.setAttribute("aria-label", `Ô thay thế cho ${skill.name}`);
+      skills.forEach((activeSkill, index) => {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = `Ô ${index + 1}: ${activeSkill.name}`;
+        slot.append(option);
+      });
+      const equipButton = createPanelButton("Trang bị", "inventory-equip", () => {
+        equipSkill(skill.id, Number(slot.value));
+      });
+      row.append(name, slot, equipButton);
+      skillPanel.append(row);
+    });
+    skillPanel.append(createPanelButton("Đóng kho", "choice-card", () => {
+      inventoryOpen = false;
+      renderSkillPanel();
+    }));
     skillPanel.hidden = false;
     refreshControls();
     return;
@@ -361,19 +545,13 @@ function renderSkillPanel() {
 
 function equipSkill(skillId, slotIndex) {
   const storedIndex = inventory.findIndex((skill) => skill.id === skillId);
-  const replacement = storedIndex >= 0 ? inventory.splice(storedIndex, 1)[0] : createSkill(skillId);
   const oldSkill = skills[slotIndex];
+  if (storedIndex < 0 || !oldSkill) return;
+
+  const replacement = inventory.splice(storedIndex, 1)[0];
   oldSkill.chargeStarted = null;
   inventory.push(oldSkill);
   skills.splice(slotIndex, 1, replacement);
-
-  if (pendingSkillToEquip) {
-    pendingSkillToEquip = null;
-    levelOffers = [];
-    levelChoicesRemaining -= 1;
-  } else {
-    intermissionSkillToEquip = null;
-  }
   renderMobileSkills();
   renderSkillPanel();
 }
@@ -386,14 +564,14 @@ function renderMobileSkills() {
     button.type = "button";
     button.className = "mobile-skill-button";
     button.style.setProperty("--skill-color", skill.color);
-    button.setAttribute("aria-label", `Kỹ năng ${index + 1}: ${skill.name}`);
+    button.setAttribute("aria-label", `Kỹ năng ${index + 1}: ${getSkillDisplayName(skill)}, cấp ${skill.level}`);
     const icon = document.createElement("span");
     icon.className = "skill-icon";
     icon.setAttribute("aria-hidden", "true");
     icon.textContent = skillIcons[skill.id] || "✦";
     const name = document.createElement("span");
     name.className = "skill-name";
-    name.textContent = skill.name;
+    name.textContent = getSkillDisplayName(skill);
     const key = document.createElement("span");
     key.className = "skill-key";
     key.textContent = String(index + 1);
@@ -413,7 +591,7 @@ function renderMobileSkills() {
 function startMobileSkill(event, index) {
   event.preventDefault();
   const skill = skills[index];
-  if (!skill || skill.cooldownLeft > 0 || gameOver || paused || levelChoicesRemaining > 0) return;
+  if (!skill || skill.cooldownLeft > 0 || gameOver || paused || inventoryOpen || levelChoicesRemaining > 0) return;
   skill.chargeStarted = performance.now();
   event.currentTarget.setPointerCapture(event.pointerId);
   mobileSkillButtons[index]?.button.classList.add("is-charging");
@@ -437,11 +615,16 @@ function cancelMobileSkill(index) {
 }
 
 function updateMobileControls() {
-  const blocked = gameOver || paused || levelChoicesRemaining > 0;
+  const blocked = gameOver || paused || inventoryOpen || levelChoicesRemaining > 0;
   mobileAttackButton.classList.toggle("is-disabled", blocked || basicCooldown > 0);
   mobileSkillButtons.forEach(({ button, status }, index) => {
     const skill = skills[index];
     if (!skill) return;
+    const name = button.querySelector(".skill-name");
+    const displayName = getSkillDisplayName(skill);
+    if (name && name.textContent !== displayName) name.textContent = displayName;
+    const ariaLabel = `Kỹ năng ${index + 1}: ${displayName}, cấp ${skill.level}`;
+    if (button.getAttribute("aria-label") !== ariaLabel) button.setAttribute("aria-label", ariaLabel);
     const cooling = skill.cooldownLeft > 0;
     const charging = skill.chargeStarted !== null;
     button.classList.toggle("is-disabled", blocked || cooling);
@@ -461,6 +644,7 @@ function hurtEnemy(enemy, damage) {
     score += enemy.boss ? 5 : 1;
     player.kills += 1;
     gainXp(enemy.boss ? 5 : 1);
+    gainRage(enemy.boss ? 32 : 9);
     effects.push({
       type: "burst",
       x: enemy.x + enemy.size / 2,
@@ -473,8 +657,34 @@ function hurtEnemy(enemy, damage) {
   }
 }
 
+function activateRageForm() {
+  rage = 0;
+  rageFormTime = 60;
+  player.invulnerable = Math.max(player.invulnerable, 1.2);
+  effects.push({
+    type: "rage",
+    x: player.x + player.size / 2,
+    y: player.y + player.size / 2,
+    life: 1.1,
+    maxLife: 1.1,
+    color: "#fb923c",
+  });
+  spawnPixelParticles(player.x + player.size / 2, player.y + player.size / 2, "#facc15", 48, 5, 0.9);
+  renderMobileSkills();
+}
+
+function gainRage(amount) {
+  if (rageFormTime > 0) return;
+  rage = Math.min(100, rage + amount);
+  if (rage >= 100) activateRageForm();
+}
+
 function dealDamage(enemy, damage) {
-  hurtEnemy(enemy, damage * (domain?.damageBoost ? 2 : 1));
+  if (!enemies.includes(enemy)) return;
+  const rageMultiplier = rageFormTime > 0 ? 3 : 1;
+  const domainMultiplier = domain?.damageBoost ? 2 : 1;
+  gainRage(enemy.boss ? 2.4 : 1.2);
+  hurtEnemy(enemy, damage * characterUpgrades.damage * rageMultiplier * domainMultiplier);
 }
 
 function spawnPixelParticles(x, y, color, count, speed = 2.5, life = 0.42) {
@@ -497,68 +707,112 @@ function spawnPixelParticles(x, y, color, count, speed = 2.5, life = 0.42) {
 
 function activateSkill(index, charge) {
   const skill = skills[index];
-  if (skill.cooldownLeft > 0 || gameOver || paused || levelChoicesRemaining > 0) return;
+  if (skill.cooldownLeft > 0 || gameOver || paused || inventoryOpen || levelChoicesRemaining > 0) return;
+  const rageActive = rageFormTime > 0;
   const power = 1 + charge * 0.65;
   const damage = (1 + skill.level * 0.45) * power;
+  const rangeScale = characterUpgrades.range * (1 + (skill.level - 1) * 0.08) * (rageActive ? 1.5 : 1);
   const direction = getAimDirection();
   const cx = player.x + player.size / 2;
   const cy = player.y + player.size / 2;
-  skill.cooldownLeft = Math.max(0.16, skill.cooldown / (1 + (skill.level - 1) * 0.08));
+  skill.cooldownLeft = Math.max(
+    0.2,
+    skill.cooldown * (1 - (skill.level - 1) * 0.08) * characterUpgrades.cooldown * (rageActive ? 0.55 : 1),
+  );
 
   if (skill.type === "slash") {
-    const reach = 74 + charge * 30;
+    const reach = (74 + charge * 30 + (skill.level - 1) * 10) * rangeScale;
     enemies.slice().forEach((enemy) => {
       const dx = enemy.x + enemy.size / 2 - cx;
       const dy = enemy.y + enemy.size / 2 - cy;
       const forward = dx * direction.x + dy * direction.y;
       const side = Math.abs(dx * direction.y - dy * direction.x);
-      if (forward >= -8 && forward <= reach && side < enemy.size / 2 + 20) dealDamage(enemy, damage * 2);
+      if (forward >= -8 && forward <= reach && side < enemy.size / 2 + 20 * rangeScale) dealDamage(enemy, damage * 2);
     });
-    effects.push({ type: "slash", x: cx + direction.x * 34, y: cy + direction.y * 34, dx: direction.x, dy: direction.y, life: 0.22, maxLife: 0.22 });
-  } else if (skill.type === "wind" || skill.type === "firebolt") {
-    const isFire = skill.type === "firebolt";
-    projectiles.push({
-      x: cx,
-      y: cy,
+    effects.push({
+      type: "slash",
+      x: cx + direction.x * 34,
+      y: cy + direction.y * 34,
       dx: direction.x,
       dy: direction.y,
-      speed: isFire ? 6.4 : 7.5,
-      size: (isFire ? 8 : 10) + charge * 4,
-      damage: damage * (isFire ? 2 : 1.5),
-      life: isFire ? 1.3 : 0.9,
-      color: skill.color,
-      fire: isFire,
-      style: skill.type,
-      hits: new Set(),
+      life: 0.22,
+      maxLife: 0.22,
+      color: rageActive ? "#facc15" : skill.color,
+      skillLevel: skill.level,
+      empowered: rageActive,
     });
+  } else if (skill.type === "wind" || skill.type === "firebolt") {
+    const isFire = skill.type === "firebolt";
+    const shotCount = rageActive ? 3 : 1;
+    for (let shot = 0; shot < shotCount; shot += 1) {
+      const spread = shotCount === 1 ? 0 : (shot - 1) * 0.18;
+      const angle = Math.atan2(direction.y, direction.x) + spread;
+      projectiles.push({
+        x: cx,
+        y: cy,
+        dx: Math.cos(angle),
+        dy: Math.sin(angle),
+        speed: isFire ? 6.4 : 7.5,
+        size: ((isFire ? 8 : 10) + charge * 4) * (rageActive ? 1.3 : 1),
+        damage: damage * (isFire ? 2 : 1.5),
+        life: (isFire ? 1.3 : 0.9) * rangeScale,
+        color: rageActive ? "#facc15" : skill.color,
+        fire: isFire,
+        style: skill.type,
+        skillLevel: skill.level,
+        empowered: rageActive,
+        hits: new Set(),
+      });
+    }
     if (isFire) spawnPixelParticles(cx, cy, "#facc15", 12, 2, 0.28);
   } else if (skill.type === "fire" || skill.type === "ice") {
     const x = cx + direction.x * (105 + charge * 35);
     const y = cy + direction.y * (105 + charge * 35);
-    const radius = 48 + charge * 28 + skill.level * 2;
+    const radius = (48 + charge * 28 + skill.level * 2) * rangeScale;
     enemies.slice().forEach((enemy) => {
       if (Math.hypot(enemy.x + enemy.size / 2 - x, enemy.y + enemy.size / 2 - y) < radius + enemy.size / 2) {
         dealDamage(enemy, damage * (skill.type === "fire" ? 3 : 2.3));
         if (skill.type === "ice") enemy.slowed = 2.2;
       }
     });
-    effects.push({ type: skill.type === "fire" ? "explosion" : "ice", x, y, radius, life: 0.48, maxLife: 0.48, color: skill.color });
+    effects.push({
+      type: skill.type === "fire" ? "explosion" : "ice",
+      x,
+      y,
+      radius,
+      life: 0.48,
+      maxLife: 0.48,
+      color: rageActive ? "#facc15" : skill.color,
+      skillLevel: skill.level,
+    });
     spawnPixelParticles(x, y, skill.type === "fire" ? "#facc15" : "#bae6fd", skill.type === "fire" ? 28 : 18, 3.2, 0.62);
   } else if (skill.type === "lightning") {
-    const reach = 235 + charge * 45;
+    const reach = (235 + charge * 45 + (skill.level - 1) * 18) * rangeScale;
     enemies.slice().forEach((enemy) => {
       const dx = enemy.x + enemy.size / 2 - cx;
       const dy = enemy.y + enemy.size / 2 - cy;
       const forward = dx * direction.x + dy * direction.y;
       const side = Math.abs(dx * direction.y - dy * direction.x);
-      if (forward >= 0 && forward < reach && side < enemy.size / 2 + 13) dealDamage(enemy, damage * 2.4);
+      if (forward >= 0 && forward < reach && side < enemy.size / 2 + 13 * rangeScale) dealDamage(enemy, damage * 2.4);
     });
-    effects.push({ type: "lightning", x: cx, y: cy, dx: direction.x, dy: direction.y, reach, life: 0.24, maxLife: 0.24, color: skill.color });
+    effects.push({
+      type: "lightning",
+      x: cx,
+      y: cy,
+      dx: direction.x,
+      dy: direction.y,
+      reach,
+      life: 0.24,
+      maxLife: 0.24,
+      color: rageActive ? "#facc15" : skill.color,
+      skillLevel: skill.level,
+      empowered: rageActive,
+    });
     spawnPixelParticles(cx + direction.x * reach * 0.55, cy + direction.y * reach * 0.55, skill.color, 14, 3, 0.3);
   } else if (skill.type === "singularity") {
     const x = cx + direction.x * (118 + charge * 36);
     const y = cy + direction.y * (118 + charge * 36);
-    const radius = 86 + charge * 38 + skill.level * 3;
+    const radius = (86 + charge * 38 + skill.level * 3) * rangeScale;
     domain = {
       x,
       y,
@@ -570,49 +824,81 @@ function activateSkill(index, charge) {
       damageBoost: false,
       pull: true,
     };
-    effects.push({ type: "singularity", x, y, radius, life: 0.55, maxLife: 0.55, color: skill.color });
+    effects.push({ type: "singularity", x, y, radius, life: 0.55, maxLife: 0.55, color: rageActive ? "#facc15" : skill.color, skillLevel: skill.level });
     spawnPixelParticles(x, y, skill.color, 20, 2.8, 0.5);
   } else if (skill.type === "repel") {
-    const reach = 245 + charge * 50;
+    const reach = (245 + charge * 50 + (skill.level - 1) * 18) * rangeScale;
     enemies.slice().forEach((enemy) => {
       const ex = enemy.x + enemy.size / 2 - cx;
       const ey = enemy.y + enemy.size / 2 - cy;
       const forward = ex * direction.x + ey * direction.y;
       const side = Math.abs(ex * direction.y - ey * direction.x);
-      if (forward >= 0 && forward < reach && side < enemy.size / 2 + 24) {
+      if (forward >= 0 && forward < reach && side < enemy.size / 2 + 24 * rangeScale) {
         dealDamage(enemy, damage * 2.5);
         enemy.x = clamp(enemy.x + direction.x * (72 + charge * 28), arena.left, arena.right - enemy.size);
         enemy.y = clamp(enemy.y + direction.y * (72 + charge * 28), arena.top, arena.bottom - enemy.size);
       }
     });
-    effects.push({ type: "repel", x: cx, y: cy, dx: direction.x, dy: direction.y, reach, life: 0.3, maxLife: 0.3, color: skill.color });
+    effects.push({
+      type: "repel",
+      x: cx,
+      y: cy,
+      dx: direction.x,
+      dy: direction.y,
+      reach,
+      life: 0.3,
+      maxLife: 0.3,
+      color: rageActive ? "#facc15" : skill.color,
+      skillLevel: skill.level,
+    });
     spawnPixelParticles(cx + direction.x * reach * 0.55, cy + direction.y * reach * 0.55, skill.color, 16, 2.8, 0.35);
   } else if (skill.type === "beam") {
-    const reach = 300 + charge * 70;
+    const reach = (300 + charge * 70 + (skill.level - 1) * 22) * rangeScale;
     enemies.slice().forEach((enemy) => {
       const ex = enemy.x + enemy.size / 2 - cx;
       const ey = enemy.y + enemy.size / 2 - cy;
       const forward = ex * direction.x + ey * direction.y;
       const side = Math.abs(ex * direction.y - ey * direction.x);
-      if (forward >= 0 && forward < reach && side < enemy.size / 2 + 12) dealDamage(enemy, damage * 3.2);
+      if (forward >= 0 && forward < reach && side < enemy.size / 2 + 12 * rangeScale) dealDamage(enemy, damage * 3.2);
     });
-    effects.push({ type: "beam", x: cx, y: cy, dx: direction.x, dy: direction.y, reach, life: 0.32, maxLife: 0.32, color: skill.color });
+    effects.push({
+      type: "beam",
+      x: cx,
+      y: cy,
+      dx: direction.x,
+      dy: direction.y,
+      reach,
+      life: 0.32,
+      maxLife: 0.32,
+      color: rageActive ? "#facc15" : skill.color,
+      skillLevel: skill.level,
+    });
   } else if (skill.type === "ward") {
-    const life = 3.6 + charge * 1.8 + skill.level * 0.12;
+    const life = (3.6 + charge * 1.8 + skill.level * 0.12) * (rageActive ? 1.5 : 1);
     ward = { life, maxLife: life, color: skill.color, damageReduction: 0.65 };
-    effects.push({ type: "barrier", x: cx, y: cy, life: 0.45, maxLife: 0.45, color: skill.color });
+    effects.push({ type: "barrier", x: cx, y: cy, life: 0.45, maxLife: 0.45, color: rageActive ? "#facc15" : skill.color, skillLevel: skill.level });
   } else if (skill.type === "dash") {
     const oldX = player.x;
     const oldY = player.y;
-    player.x = clamp(player.x + direction.x * (70 + charge * 35), arena.left, arena.right - player.size);
-    player.y = clamp(player.y + direction.y * (70 + charge * 35), arena.top, arena.bottom - player.size);
+    player.x = clamp(player.x + direction.x * (70 + charge * 35) * rangeScale, arena.left, arena.right - player.size);
+    player.y = clamp(player.y + direction.y * (70 + charge * 35) * rangeScale, arena.top, arena.bottom - player.size);
     enemies.slice().forEach((enemy) => {
       const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
-      if (distance < 48 + enemy.size / 2) dealDamage(enemy, damage * 2);
+      if (distance < (48 + enemy.size / 2) * rangeScale) dealDamage(enemy, damage * 2);
     });
-    effects.push({ type: "dash", x: oldX, y: oldY, endX: player.x, endY: player.y, life: 0.3, maxLife: 0.3, color: skill.color });
+    effects.push({
+      type: "dash",
+      x: oldX,
+      y: oldY,
+      endX: player.x,
+      endY: player.y,
+      life: 0.3,
+      maxLife: 0.3,
+      color: rageActive ? "#facc15" : skill.color,
+      skillLevel: skill.level,
+    });
   } else {
-    const radius = skill.type === "aura" ? 72 + charge * 24 : 112 + charge * 45 + skill.level * 3;
+    const radius = (skill.type === "aura" ? 72 + charge * 24 : 112 + charge * 45 + skill.level * 3) * rangeScale;
     domain = {
       x: cx,
       y: cy,
@@ -623,12 +909,21 @@ function activateSkill(index, charge) {
       color: skill.color,
       damageBoost: skill.type === "domain",
     };
-    effects.push({ type: skill.type === "aura" ? "aura" : "domain", x: cx, y: cy, radius, life: 0.65, maxLife: 0.65, color: skill.color });
+    effects.push({
+      type: skill.type === "aura" ? "aura" : "domain",
+      x: cx,
+      y: cy,
+      radius,
+      life: 0.65,
+      maxLife: 0.65,
+      color: rageActive ? "#facc15" : skill.color,
+      skillLevel: skill.level,
+    });
   }
 }
 
 function basicAttack() {
-  if (gameOver || paused || levelChoicesRemaining > 0 || basicCooldown > 0) return;
+  if (gameOver || paused || inventoryOpen || levelChoicesRemaining > 0 || basicCooldown > 0) return;
   const direction = getAimDirection();
   const cx = player.x + player.size / 2;
   const cy = player.y + player.size / 2;
@@ -704,7 +999,13 @@ function updateCombat(dt) {
         dealDamage(enemy, projectile.damage);
       }
     });
-    if (projectile.life <= 0 || projectile.x < 0 || projectile.y < 0 || projectile.x > canvas.width || projectile.y > canvas.height) {
+    if (
+      projectile.life <= 0 ||
+      projectile.x < arena.left ||
+      projectile.y < arena.top ||
+      projectile.x > arena.right ||
+      projectile.y > arena.bottom
+    ) {
       projectiles.splice(projectiles.indexOf(projectile), 1);
     }
   });
@@ -747,23 +1048,32 @@ function updateCombat(dt) {
 }
 
 function update(dt) {
-  if (!gameStarted || gameOver || paused || levelChoicesRemaining > 0) return;
+  if (!gameStarted || gameOver || paused || inventoryOpen || levelChoicesRemaining > 0) return;
+  if (rageFormTime > 0) {
+    rageFormTime = Math.max(0, rageFormTime - dt);
+    if (rageFormTime === 0) renderMobileSkills();
+  }
+  survivalTime += dt;
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) {
+    if (enemies.length < 40) makeEnemy();
+    spawnTimer = Math.max(0.35, 1.1 - survivalTime * 0.004);
+  }
+  bossSpawnTimer -= dt;
+  if (bossSpawnTimer <= 0) {
+    if (enemies.length < 40) makeEnemy(true);
+    bossSpawnTimer = 55;
+  }
   updatePlayer(dt);
+  updateCamera();
   basicCooldown = Math.max(0, basicCooldown - dt);
   skills.forEach((skill) => { skill.cooldownLeft = Math.max(0, skill.cooldownLeft - dt); });
   if (mobileAttackPointerId !== null && basicCooldown <= 0) {
     aimAtNearestEnemy();
     basicAttack();
   }
-  if (!betweenWaves) updateEnemies(dt);
+  updateEnemies(dt);
   updateCombat(dt);
-  waveBanner = Math.max(0, waveBanner - dt);
-
-  if (!betweenWaves && enemies.length === 0) {
-    betweenWaves = true;
-    player.health = Math.min(player.maxHealth, player.health + 10);
-    renderSkillPanel();
-  }
   refreshControls();
 }
 
@@ -853,7 +1163,23 @@ function drawPixelCharacter(targetCtx, centerX, centerY, size, character) {
 function drawFighter(x, y, size) {
   ctx.save();
   if (player.invulnerable > 0 && Math.floor(player.invulnerable * 18) % 2 === 0) ctx.globalAlpha = 0.45;
-  drawPixelCharacter(ctx, x + size / 2, y + size / 2, size, selectedCharacter);
+  if (rageFormTime > 0) {
+    const centerX = x + size / 2;
+    const centerY = y + size / 2;
+    ctx.save();
+    ctx.shadowColor = "#fb923c";
+    ctx.shadowBlur = 20;
+    ctx.strokeStyle = "#facc15";
+    ctx.globalAlpha = 0.72 + Math.sin(performance.now() / 80) * 0.18;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, size * 0.9, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    drawPixelCharacter(ctx, centerX, centerY, size, awakenedCharacter);
+  } else {
+    drawPixelCharacter(ctx, x + size / 2, y + size / 2, size, selectedCharacter);
+  }
   ctx.restore();
 }
 
@@ -970,11 +1296,54 @@ function drawEffects() {
       ctx.font = "bold 16px system-ui";
       ctx.textAlign = "center";
       ctx.fillText("LÊN CẤP!", effect.x + player.size / 2, effect.y - 12 - progress * 24);
+    } else if (effect.type === "evolve") {
+      const rank = effect.skillLevel || 1;
+      const count = rank + 3;
+      ctx.strokeStyle = effect.color;
+      ctx.lineWidth = 2;
+      for (let index = 0; index < count; index += 1) {
+        const angle = (index / count) * Math.PI * 2 + progress * Math.PI;
+        const radius = 18 + progress * 38;
+        const x = effect.x + Math.cos(angle) * radius;
+        const y = effect.y + Math.sin(angle) * radius;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle + progress * 3);
+        ctx.strokeRect(-4 - rank, -4 - rank, 8 + rank * 2, 8 + rank * 2);
+        ctx.restore();
+      }
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 14px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(`HÌNH THÁI ${rank}`, effect.x, effect.y - 24 - progress * 32);
+    } else if (effect.type === "rage") {
+      const radius = 24 + progress * 150;
+      ctx.strokeStyle = effect.color;
+      ctx.lineWidth = 8 * (1 - progress) + 2;
+      ctx.beginPath();
+      ctx.arc(effect.x, effect.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#fef3c7";
+      ctx.font = "bold 22px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText("THỨC TỈNH!", effect.x, effect.y - radius - 12);
     } else {
       ctx.fillStyle = effect.color;
       ctx.beginPath();
       ctx.arc(effect.x, effect.y, 12 + progress * 30, 0, Math.PI * 2);
       ctx.fill();
+    }
+    if (effect.skillLevel > 1 && effect.type !== "evolve") {
+      const rank = effect.skillLevel;
+      const radius = 14 + progress * 22;
+      ctx.strokeStyle = effect.color || "#fff";
+      ctx.lineWidth = 1 + rank * 0.35;
+      for (let index = 0; index < rank; index += 1) {
+        const angle = (index / rank) * Math.PI * 2 + progress * 2;
+        ctx.beginPath();
+        ctx.arc(effect.x, effect.y, radius + index * 4, angle, angle + Math.PI * 0.65);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   });
@@ -991,11 +1360,45 @@ function drawPixelParticles() {
 }
 
 function drawHud() {
+  if (mobileCanvas) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.fillRect(0, 0, canvas.width, mobileSafeTop + 84);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 14px system-ui";
+    ctx.fillText(`SỐNG ${formatSurvivalTime()}  ·  CẤP ${player.level}  ·  HẠ ${player.kills}`, 12, mobileSafeTop + 19);
+    ctx.font = "11px system-ui";
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText(`${selectedCharacter?.name || ""}  ·  EXP ${player.xp}/${player.nextXp}`, 12, mobileSafeTop + 35);
+
+    const barWidth = Math.max(80, canvas.width - 24);
+    const barX = 12;
+    ctx.fillStyle = "#450a0a";
+    ctx.fillRect(barX, mobileSafeTop + 43, barWidth, 8);
+    ctx.fillStyle = hitFlash > 0 ? "#fff" : "#ef4444";
+    ctx.fillRect(barX, mobileSafeTop + 43, barWidth * Math.max(0, player.health / player.maxHealth), 8);
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(barX, mobileSafeTop + 55, barWidth, 6);
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillRect(barX, mobileSafeTop + 55, barWidth * player.xp / player.nextXp, 6);
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(barX, mobileSafeTop + 66, barWidth, 9);
+    ctx.fillStyle = rageFormTime > 0 ? "#facc15" : "#c084fc";
+    ctx.fillRect(barX, mobileSafeTop + 66, barWidth * (rageFormTime > 0 ? rageFormTime / 60 : rage / 100), 9);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 9px system-ui";
+    ctx.fillText(rageFormTime > 0 ? `THỨC TỈNH · ${Math.ceil(rageFormTime)}s` : `NỘ ${Math.floor(rage)}%`, barX + 4, mobileSafeTop + 74);
+    if (ward) {
+      ctx.fillStyle = ward.color;
+      ctx.fillText(`KẾT GIỚI ${ward.life.toFixed(1)}s`, canvas.width - 88, 35);
+    }
+    return;
+  }
+
   ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
   ctx.fillRect(0, 0, canvas.width, 48);
   ctx.fillStyle = "#f8fafc";
   ctx.font = "bold 14px system-ui";
-  ctx.fillText(`WAVE ${wave}`, 14, 20);
+  ctx.fillText(`SỐNG ${formatSurvivalTime()}`, 14, 20);
   if (selectedCharacter) ctx.fillText(selectedCharacter.name, 92, 20);
   ctx.font = "12px system-ui";
   ctx.fillStyle = "#cbd5e1";
@@ -1024,6 +1427,13 @@ function drawHud() {
   ctx.fillRect(260, 30, 160 * player.xp / player.nextXp, 7);
   ctx.fillStyle = "#94a3b8";
   ctx.fillText(`EXP ${player.xp}/${player.nextXp}`, 426, 38);
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(510, 43, 116, 7);
+  ctx.fillStyle = rageFormTime > 0 ? "#facc15" : "#c084fc";
+  ctx.fillRect(510, 43, 116 * (rageFormTime > 0 ? rageFormTime / 60 : rage / 100), 7);
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 9px system-ui";
+  ctx.fillText(rageFormTime > 0 ? `NỘ ${Math.ceil(rageFormTime)}s` : `NỘ ${Math.floor(rage)}%`, 510, 59);
 
   ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
   ctx.fillRect(0, 334, canvas.width, 66);
@@ -1037,12 +1447,12 @@ function drawHud() {
     ctx.strokeRect(x, y, 148, 48);
     ctx.fillStyle = skill.color;
     ctx.font = "bold 13px system-ui";
-    ctx.fillText(`[${index + 1}] ${skill.name}`, x + 7, y + 17);
+    ctx.fillText(`[${index + 1}] ${getSkillDisplayName(skill)}`, x + 7, y + 17);
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "11px system-ui";
     const charge = skill.chargeStarted === null ? 0 : Math.min(1, (performance.now() - skill.chargeStarted) / 1500);
     const status = skill.cooldownLeft > 0 ? `Hồi chiêu ${skill.cooldownLeft.toFixed(1)}s` :
-      skill.chargeStarted !== null ? `Đang tích lực ${Math.round(charge * 100)}%` : `Cấp ${skill.level} • Giữ để tích lực`;
+      skill.chargeStarted !== null ? `Đang tích lực ${Math.round(charge * 100)}%` : `Cấp ${skill.level}/5 • Giữ để tích lực`;
     ctx.fillText(status, x + 7, y + 37);
     if (skill.chargeStarted !== null) {
       ctx.fillStyle = "#334155";
@@ -1053,24 +1463,65 @@ function drawHud() {
   });
 }
 
+function formatSurvivalTime() {
+  const minutes = Math.floor(survivalTime / 60).toString().padStart(2, "0");
+  const seconds = Math.floor(survivalTime % 60).toString().padStart(2, "0");
+  return `${minutes}:${seconds}`;
+}
+
+function drawGrassland(viewHeight) {
+  const visibleLeft = camera.x;
+  const visibleTop = camera.y;
+  const visibleRight = camera.x + canvas.width;
+  const visibleBottom = camera.y + viewHeight;
+  ctx.fillStyle = "#568c45";
+  ctx.fillRect(visibleLeft, visibleTop, canvas.width, viewHeight);
+
+  const patchSize = 72;
+  const firstX = Math.floor(visibleLeft / patchSize) * patchSize;
+  const firstY = Math.floor(visibleTop / patchSize) * patchSize;
+  for (let y = firstY; y < visibleBottom + patchSize; y += patchSize) {
+    for (let x = firstX; x < visibleRight + patchSize; x += patchSize) {
+      let seed = Math.imul(x / patchSize + 1, 374761393) ^ Math.imul(y / patchSize + 1, 668265263);
+      seed = Math.imul(seed ^ (seed >>> 13), 1274126177);
+      const unit = (seed >>> 0) / 4294967295;
+      const centerX = x + 12 + unit * (patchSize - 24);
+      const centerY = y + 12 + ((seed >>> 8) % 1000) / 1000 * (patchSize - 24);
+      ctx.fillStyle = unit > 0.5 ? "rgba(159, 190, 94, 0.12)" : "rgba(29, 78, 45, 0.1)";
+      ctx.beginPath();
+      ctx.ellipse(centerX, centerY, 10 + unit * 12, 5 + unit * 7, unit * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(211, 231, 147, 0.38)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(centerX - 3, centerY + 5);
+      ctx.lineTo(centerX - 5, centerY - 2);
+      ctx.moveTo(centerX, centerY + 5);
+      ctx.lineTo(centerX + 1, centerY - 5);
+      ctx.moveTo(centerX + 3, centerY + 5);
+      ctx.lineTo(centerX + 6, centerY - 1);
+      ctx.stroke();
+
+      if (unit > 0.88) {
+        ctx.fillStyle = "#fde68a";
+        ctx.fillRect(centerX + 8, centerY - 8, 3, 3);
+        ctx.fillStyle = "#fff7ed";
+        ctx.fillRect(centerX + 11, centerY - 4, 3, 3);
+      }
+    }
+  }
+}
+
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "#172554";
-  ctx.fillRect(0, 48, canvas.width, 286);
-  ctx.strokeStyle = "rgba(147, 197, 253, 0.12)";
-  ctx.lineWidth = 1;
-  for (let x = 0; x < canvas.width; x += 32) {
-    ctx.beginPath();
-    ctx.moveTo(x, 48);
-    ctx.lineTo(x, 334);
-    ctx.stroke();
-  }
-  for (let y = 48; y < 334; y += 32) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(canvas.width, y);
-    ctx.stroke();
-  }
+  const { top: playTop, bottom: activeBottom } = getPlayBounds();
+  const playBottom = mobileCanvas ? canvas.height - mobileSafeBottom : activeBottom;
+  ctx.fillStyle = "#294a31";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  ctx.translate(-camera.x, playTop - camera.y);
+  drawGrassland(playBottom - playTop);
 
   if (domain) {
     ctx.fillStyle = domain.pull ? "rgba(34, 211, 238, 0.14)" : "rgba(126, 34, 206, 0.17)";
@@ -1084,7 +1535,7 @@ function draw() {
     ctx.stroke();
   }
 
-  if (mouse.aiming && !gameOver) {
+  if (!mobileCanvas && mouse.aiming && !gameOver) {
     ctx.strokeStyle = "rgba(251, 191, 36, 0.25)";
     ctx.beginPath();
     ctx.moveTo(player.x + player.size / 2, player.y + player.size / 2);
@@ -1093,6 +1544,16 @@ function draw() {
   }
   projectiles.forEach((projectile) => {
     ctx.fillStyle = projectile.color;
+    if (projectile.skillLevel > 1 || projectile.empowered) {
+      ctx.save();
+      ctx.globalAlpha = 0.5 + Math.sin(performance.now() / 70) * 0.2;
+      ctx.strokeStyle = projectile.color;
+      ctx.lineWidth = projectile.empowered ? 3 : 1 + projectile.skillLevel * 0.35;
+      ctx.beginPath();
+      ctx.arc(projectile.x, projectile.y, projectile.size + projectile.skillLevel * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     if (projectile.style === "firebolt") {
       const size = Math.max(4, Math.round(projectile.size / 2) * 2);
       ctx.fillRect(Math.round(projectile.x / 2) * 2, Math.round(projectile.y / 2) * 2, size, size);
@@ -1125,51 +1586,35 @@ function draw() {
   drawFighter(player.x, player.y, player.size);
   drawEffects();
   drawPixelParticles();
+  ctx.restore();
   drawHud();
 
-  if (waveBanner > 0 && !gameOver) {
-    ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, waveBanner)})`;
-    ctx.font = "bold 34px system-ui";
-    ctx.textAlign = "center";
-    ctx.fillText(`WAVE ${wave}  •  BOSS ĐÃ XUẤT HIỆN`, canvas.width / 2, 170);
-    ctx.textAlign = "left";
-  }
   if (gameOver) {
     ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
-    ctx.fillRect(0, 48, canvas.width, 352);
+    ctx.fillRect(0, playTop, canvas.width, playBottom - playTop);
     ctx.fillStyle = "#fff";
     ctx.textAlign = "center";
-    ctx.font = "bold 42px system-ui";
-    ctx.fillText("CHIẾN BINH GỤC NGÃ", canvas.width / 2, 180);
+    ctx.font = mobileCanvas ? "bold 28px system-ui" : "bold 42px system-ui";
+    ctx.fillText("CHIẾN BINH GỤC NGÃ", canvas.width / 2, canvas.height / 2 - 28);
     ctx.font = "18px system-ui";
-    ctx.fillText(`Bạn đã đến wave ${wave} • Cấp ${player.level}`, canvas.width / 2, 216);
-    ctx.fillText("Nhấn Chơi lại để tái chiến", canvas.width / 2, 246);
+    ctx.fillText(`Sống ${formatSurvivalTime()} • Cấp ${player.level} • Hạ ${player.kills}`, canvas.width / 2, canvas.height / 2 + 8);
+    ctx.fillText("Nhấn Chơi lại để tiếp tục", canvas.width / 2, canvas.height / 2 + 38);
     ctx.textAlign = "left";
   } else if (paused) {
     ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-    ctx.fillRect(0, 48, canvas.width, 286);
+    ctx.fillRect(0, playTop, canvas.width, playBottom - playTop);
     ctx.fillStyle = "#fff";
     ctx.textAlign = "center";
-    ctx.font = "bold 38px system-ui";
-    ctx.fillText("ĐANG TẠM DỪNG", canvas.width / 2, 192);
+    ctx.font = mobileCanvas ? "bold 28px system-ui" : "bold 38px system-ui";
+    ctx.fillText("ĐANG TẠM DỪNG", canvas.width / 2, canvas.height / 2);
     ctx.textAlign = "left";
   } else if (levelChoicesRemaining > 0) {
     ctx.fillStyle = "rgba(15, 23, 42, 0.62)";
-    ctx.fillRect(0, 48, canvas.width, 286);
+    ctx.fillRect(0, playTop, canvas.width, playBottom - playTop);
     ctx.fillStyle = "#fde68a";
     ctx.textAlign = "center";
-    ctx.font = "bold 28px system-ui";
-    ctx.fillText("CHỌN KỸ NĂNG MỚI", canvas.width / 2, 185);
-    ctx.textAlign = "left";
-  } else if (betweenWaves) {
-    ctx.fillStyle = "rgba(15, 23, 42, 0.45)";
-    ctx.fillRect(0, 48, canvas.width, 286);
-    ctx.fillStyle = "#86efac";
-    ctx.textAlign = "center";
-    ctx.font = "bold 28px system-ui";
-    ctx.fillText(`WAVE ${wave} HOÀN THÀNH`, canvas.width / 2, 174);
-    ctx.font = "16px system-ui";
-    ctx.fillText("Thử chiêu hoặc đổi kỹ năng rồi nhấn Tiếp tục", canvas.width / 2, 205);
+    ctx.font = mobileCanvas ? "bold 22px system-ui" : "bold 28px system-ui";
+    ctx.fillText("CHỌN NÂNG CẤP", canvas.width / 2, canvas.height / 2);
     ctx.textAlign = "left";
   }
 }
@@ -1186,8 +1631,8 @@ function loop(timestamp) {
 
 function restart() {
   if (!selectedCharacter) return;
-  player.x = 300;
-  player.y = 180;
+  player.x = arena.left + (arena.right - arena.left - player.size) / 2;
+  player.y = arena.top + (arena.bottom - arena.top - player.size) / 2;
   player.maxHealth = selectedCharacter.maxHealth;
   player.health = selectedCharacter.maxHealth;
   player.speed = selectedCharacter.speed;
@@ -1198,6 +1643,7 @@ function restart() {
   player.kills = 0;
   player.facing = { x: 1, y: 0 };
   player.invulnerable = 0;
+  mouse.aiming = false;
   skills.splice(0, skills.length, ...selectedCharacter.skills.map(createSkill));
   renderMobileSkills();
   inventory.length = 0;
@@ -1208,22 +1654,26 @@ function restart() {
   keys.clear();
   resetJoystick();
   mobileAttackPointerId = null;
-  wave = 1;
+  survivalTime = 0;
+  spawnTimer = 0.6;
+  bossSpawnTimer = 45;
   score = 0;
+  rage = 0;
+  rageFormTime = 0;
+  characterUpgrades.damage = 1;
+  characterUpgrades.range = 1;
+  characterUpgrades.cooldown = 1;
   gameOver = false;
-  waveBanner = 1.5;
-  spawnDelay = 0;
   domain = null;
   ward = null;
   basicCooldown = 0;
-  betweenWaves = false;
   paused = false;
+  inventoryOpen = false;
   levelChoicesRemaining = 0;
   levelOffers = [];
-  pendingSkillToEquip = null;
-  intermissionSkillToEquip = null;
+  updateCamera();
+  for (let index = 0; index < 5; index += 1) makeEnemy();
   renderSkillPanel();
-  startWave();
 }
 
 function keySkillIndex(code) {
@@ -1314,8 +1764,9 @@ window.addEventListener("keyup", (event) => {
 
 canvas.addEventListener("mousemove", (event) => {
   const rect = canvas.getBoundingClientRect();
-  mouse.x = (event.clientX - rect.left) * canvas.width / rect.width;
-  mouse.y = (event.clientY - rect.top) * canvas.height / rect.height;
+  const { top } = getPlayBounds();
+  mouse.x = camera.x + (event.clientX - rect.left) * canvas.width / rect.width;
+  mouse.y = camera.y + (event.clientY - rect.top) * canvas.height / rect.height - top;
   mouse.aiming = true;
 });
 
@@ -1332,17 +1783,21 @@ pauseButton.addEventListener("click", () => {
   }
   refreshControls();
 });
-continueButton.addEventListener("click", () => {
-  if (!betweenWaves || levelChoicesRemaining > 0) return;
-  wave += 1;
-  paused = false;
-  startWave();
+inventoryButton.addEventListener("click", () => {
+  if (gameOver || levelChoicesRemaining > 0) return;
+  inventoryOpen = !inventoryOpen;
+  if (inventoryOpen) {
+    resetJoystick();
+    mobileAttackPointerId = null;
+  }
   renderSkillPanel();
 });
 restartButton.addEventListener("click", restart);
 changeCharacterButton.addEventListener("click", () => {
   gameStarted = false;
+  document.body.classList.remove("game-active");
   selectedCharacter = null;
+  inventoryOpen = false;
   keys.clear();
   resetJoystick();
   mobileAttackPointerId = null;
@@ -1351,5 +1806,14 @@ changeCharacterButton.addEventListener("click", () => {
   characterMenu.hidden = false;
   gameScreen.hidden = true;
 });
+window.addEventListener("resize", () => {
+  document.body.classList.toggle("game-active", gameStarted && mobileViewport.matches);
+  resizeGameCanvas();
+});
+mobileViewport.addEventListener("change", () => {
+  document.body.classList.toggle("game-active", gameStarted && mobileViewport.matches);
+  resizeGameCanvas();
+});
+resizeGameCanvas();
 renderCharacterMenu();
 requestAnimationFrame(loop);

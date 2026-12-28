@@ -136,6 +136,8 @@ h1 {
   position: relative;
   width: fit-content;
   max-width: 100%;
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   margin: 0 auto;
   border: 1px solid rgba(148, 163, 184, 0.18);
   border-radius: 16px;
@@ -191,6 +193,53 @@ h1 {
   padding: 9px 10px;
   text-align: left;
   border-left-width: 4px;
+}
+
+.level-upgrade {
+  display: grid;
+  gap: 4px;
+}
+
+.level-upgrade strong {
+  font-size: 0.95rem;
+}
+
+.level-upgrade small {
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.inventory-skill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.75);
+}
+
+.inventory-skill strong {
+  color: #e2e8f0;
+  font-size: 0.8rem;
+}
+
+.inventory-skill select,
+.inventory-equip {
+  min-height: 34px;
+  padding: 5px 7px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 8px;
+  color: #f8fafc;
+  background: #172033;
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.inventory-equip {
+  cursor: pointer;
 }
 
 .game-controls {
@@ -567,5 +616,92 @@ kbd {
   .mobile-skill-button {
     width: 42px;
     height: 42px;
+  }
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  body.game-active {
+    position: fixed;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body.game-active .app-shell {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  body.game-active .title-bar {
+    position: fixed;
+    z-index: 15;
+    top: calc(88px + env(safe-area-inset-top, 0px));
+    left: 8px;
+    margin: 0;
+    pointer-events: none;
+  }
+
+  body.game-active .title-bar > div {
+    display: none;
+  }
+
+  body.game-active #change-character {
+    padding: 6px 9px;
+    font-size: 0.72rem;
+    pointer-events: auto;
+  }
+
+  body.game-active #game-screen {
+    position: fixed;
+    z-index: 10;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  body.game-active #game {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+  }
+
+  body.game-active .game-controls {
+    position: absolute;
+    z-index: 5;
+    top: calc(88px + env(safe-area-inset-top, 0px));
+    right: 8px;
+    gap: 5px;
+    padding: 0;
+    background: transparent;
+  }
+
+  body.game-active .control-button {
+    padding: 6px 9px;
+    font-size: 0.72rem;
+  }
+
+  body.game-active .mobile-controls {
+    padding: 0 10px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.game-active .skill-panel {
+    top: 50%;
+    width: min(520px, calc(100% - 24px));
+    max-height: calc(100dvh - 150px);
+    transform: translate(-50%, -50%);
+  }
+
+  body.game-active .level-upgrade {
+    min-height: 62px;
+    padding: 9px 12px;
   }
 }
